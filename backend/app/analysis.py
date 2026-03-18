@@ -1,7 +1,9 @@
 import pandas as pd
 import numpy as np
-from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LinearRegression
+from sklearn.ensemble import RandomForestClassifier
+from datetime import timedelta
 
 def calculate_ta(df: pd.DataFrame):
     """
@@ -115,3 +117,102 @@ def generate_recommendation(df: pd.DataFrame, prob_up: float):
         return "Sell"
     else:
         return "Hold"
+
+def generate_price_projections(df: pd.DataFrame, days_ahead: int = 30):
+    """
+    Generates realistic per-stock price projections using an ensemble approach:
+      1. EMA momentum — short-term trend direction (clamped to avoid extremes)
+      2. Linear regression slope on recent 30 days — medium-term trend
+      3. Mean-reversion pull toward 50-day SMA — dominant stabilizer
+      4. Volatility-based noise — realistic daily variance seeded by stock data
+    Returns a list of dicts with target dates and projected prices.
+    """
+    if df is None or len(df) < 10:
+        return []
+        
+    recent_df = df.tail(60).copy()
+    recent_df = recent_df.dropna(subset=['Close'])
+    if len(recent_df) < 5:
+        return []
+
+    closes = recent_df['Close'].values
+    last_price = closes[-1]
+    
+    # --- Component 1: EMA momentum (short-term direction) ---
+    ema_5 = pd.Series(closes).ewm(span=5, adjust=False).mean().iloc[-1]
+    ema_20 = pd.Series(closes).ewm(span=20, adjust=False).mean().iloc[-1]
+    ema_momentum = (ema_5 - ema_20) / last_price
+    
+    # --- Component 2: Linear regression slope on recent 30 days ---
+    lr_window = min(30, len(closes))
+    lr_data = closes[-lr_window:]
+    X_lr = np.arange(lr_window).reshape(-1, 1)
+    lr_model = LinearRegression()
+    lr_model.fit(X_lr, lr_data)
+    slope_pct = lr_model.coef_[0] / last_price
+    
+    # --- Blend and CLAMP trend to prevent extreme projections ---
+    raw_trend = 0.5 * ema_momentum + 0.5 * slope_pct
+    # Clamp daily trend to ±0.3% so we never get unrealistic drops/spikes
+    clamped_trend = np.clip(raw_trend, -0.003, 0.003)
+    
+    # --- Component 3: Mean-reversion target ---
+    sma_50 = pd.Series(closes).rolling(window=min(50, len(closes))).mean().iloc[-1]
+    mean_reversion_gap = (sma_50 - last_price) / last_price
+    
+    # --- Component 4: Volatility from historical returns ---
+    returns = np.diff(closes) / closes[:-1]
+    daily_volatility = np.std(returns) if len(returns) > 1 else 0.015
+    # Clamp volatility to a reasonable range
+    daily_volatility = np.clip(daily_volatility, 0.005, 0.04)
+    
+    # Seed RNG with a hash of the stock's recent price data for reproducibility per stock
+    seed_val = int(abs(last_price * 1000 + closes[0] * 100 + len(closes))) % (2**31)
+    rng = np.random.RandomState(seed_val)
+    
+    # --- Combine components to project each day ---
+    last_date = df.iloc[-1]['Date'] if 'Date' in df.columns and pd.notnull(df.iloc[-1]['Date']) else pd.Timestamp.today()
+    
+    projections = []
+    current_price = last_price
+    target_days = [1, 3, 7, 30]
+    
+    for i in range(1, days_ahead + 1):
+        # Trend fades over time (damping)
+        trend_decay = max(0.1, 1.0 - (i / days_ahead) * 0.8)
+        trend_today = clamped_trend * trend_decay
+        
+        # Mean-reversion gets stronger over time
+        reversion_strength = 0.03 + (i / days_ahead) * 0.07  # 3% to 10% pull per day
+        reversion_today = reversion_strength * mean_reversion_gap / days_ahead
+        
+        # Random walk noise scaled by actual volatility
+        noise = rng.normal(0, daily_volatility * 0.7)
+        
+        # Total daily change
+        daily_change_pct = trend_today + reversion_today + noise
+        
+        current_price = current_price * (1 + daily_change_pct)
+        
+        # Prevent negative prices (cap at 70% of last price)
+        current_price = max(current_price, last_price * 0.7)
+        # Cap growth at 130% of last price 
+        current_price = min(current_price, last_price * 1.3)
+        
+        future_date = last_date + pd.Timedelta(days=i)
+        
+        # Skip weekends roughly
+        if future_date.weekday() >= 5:
+            future_date += pd.Timedelta(days=(7 - future_date.weekday()))
+            
+        projections.append({
+            "date": future_date.strftime('%Y-%m-%d'),
+            "price": float(round(current_price, 2)),
+            "is_future": True,
+            "day_offset": i,
+            "label": f"+{i}d" if i in target_days else ""
+        })
+        
+    return projections
+
+

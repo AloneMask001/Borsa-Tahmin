@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from app.data import get_bist100_symbols, fetch_stock_data, fetch_stock_info
-from app.analysis import calculate_ta, predict_future, generate_recommendation
+from app.analysis import calculate_ta, predict_future, generate_recommendation, generate_price_projections
 from app.news import fetch_turkish_financial_news
 import uvicorn
 import math
@@ -35,44 +35,67 @@ def get_news():
     return {"news": news}
 
 @app.get("/api/analyze/{symbol}")
-def analyze_symbol(symbol: str):
+def analyze_symbol(symbol: str, period: str = "1y"):
     """Analyzes a single stock: fetches info, TA, and predictions."""
     if not symbol.endswith(".IS"):
         symbol += ".IS"
         
     info = fetch_stock_info(symbol)
     if not info:
-        raise HTTPException(status_code=404, detail=f"Data not found for {symbol}")
+        # Fallback to prevent UI crash from yfinance rate limits
+        info = {
+            "symbol": symbol,
+            "shortName": symbol,
+            "default": True
+        }
         
-    df = fetch_stock_data(symbol)
-    if df is None or len(df) < 50:
-         raise HTTPException(status_code=400, detail="Not enough historical data for analysis")
+    # Always fetch 1 year of data for TA / projections (needs >= 50 rows)
+    df_full = fetch_stock_data(symbol, period="1y")
+    if df_full is None:
+         raise HTTPException(status_code=400, detail="Could not fetch historical data")
+    
+    # Fetch the user-requested period for the chart display
+    if period != "1y":
+        df_chart = fetch_stock_data(symbol, period=period)
+        if df_chart is None:
+            df_chart = df_full  # Fallback to full data
+    else:
+        df_chart = df_full
          
-    # 1. Calculate TA
-    df = calculate_ta(df)
-    
-    # 2. Predict Probability of Upward Movement
-    prob_up = predict_future(df)
-    
-    # 3. Generate Recommendation Buy/Hold/Sell
-    recommendation = generate_recommendation(df, prob_up)
+    # Use full data for TA (needs enough rows for SMA_50)
+    enough_data_for_ta = len(df_full) >= 50
+         
+    # 1. Calculate TA (Needs enough rows, if not, skip TA calculations)
+    if enough_data_for_ta:
+        df_ta = calculate_ta(df_full.copy())
+        
+        # 2. Predict Probability of Upward Movement
+        prob_up = predict_future(df_ta.copy())
+        
+        # 3. Generate Recommendation Buy/Hold/Sell
+        recommendation = generate_recommendation(df_ta, prob_up)
+        
+        # 4. Generate future projections (always from full data)
+        projections = generate_price_projections(df_ta, days_ahead=30)
+    else:
+        df_ta = df_full.copy()
+        prob_up = 0.5
+        recommendation = "Hold"
+        projections = []
     
     # Safely extract latest TA values, handle NaNs
-    latest = df.iloc[-1]
+    latest = df_ta.iloc[-1] if not df_ta.empty else pd.Series()
     
     def safe_float(val):
-        return float(val) if not math.isnan(val) else None
+        return float(val) if pd.notnull(val) and not math.isnan(val) else None
         
-    # Prepare 1-yr historical data for frontend charting
+    # Prepare historical data for frontend charting based on requested period
     historical_prices = []
-    # Drop rows without Close price to be safe
-    chart_df = df.dropna(subset=['Close']).copy()
+    # Use df_chart (user-selected period) for the Price Action chart
+    chart_display = df_chart.dropna(subset=['Close']).copy()
     
-    # Take the last 250 trading days (~1 year)
-    chart_df = chart_df.tail(252)
-    
-    if 'Date' in chart_df.columns:
-        for _, row in chart_df.iterrows():
+    if 'Date' in chart_display.columns:
+        for _, row in chart_display.iterrows():
             historical_prices.append({
                 "date": row['Date'].strftime('%Y-%m-%d') if pd.notnull(row['Date']) else "",
                 "price": safe_float(row['Close'])
@@ -84,6 +107,7 @@ def analyze_symbol(symbol: str):
         "recommendation": recommendation,
         "probability_up": float(prob_up),
         "historical_prices": historical_prices,
+        "projections": projections,
         "technical_indicators": {
             "RSI": safe_float(latest.get('RSI', None)),
             "MACD": safe_float(latest.get('MACD', None)),

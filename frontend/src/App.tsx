@@ -8,7 +8,7 @@ function Navbar() {
   const location = useLocation();
 
   const navItems = [
-    { path: '/', name: 'Dashboard', icon: Home },
+    { path: '/', name: 'Stocks', icon: Home },
     { path: '/news', name: 'News & TV', icon: Newspaper },
     { path: '/analysis', name: 'Analysis', icon: LineChart },
   ];

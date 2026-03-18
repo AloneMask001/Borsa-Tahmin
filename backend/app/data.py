@@ -14,7 +14,9 @@ def get_bist100_symbols():
         "THYAO.IS", "GARAN.IS", "AKBNK.IS", "YKBNK.IS", "SISE.IS", 
         "EREGL.IS", "TUPRS.IS", "BIMAS.IS", "ASELS.IS", "SASA.IS",
         "HEKTS.IS", "KCHOL.IS", "SAHOL.IS", "ENKAI.IS", "ISCTR.IS",
-        "TOASO.IS", "FROTO.IS", "TCELL.IS", "TTKOM.IS", "PETKM.IS"
+        "TOASO.IS", "FROTO.IS", "TCELL.IS", "TTKOM.IS", "PETKM.IS",
+        "ARCLK.IS", "KOZAL.IS", "TAVHL.IS", "VESTL.IS", "PGSUS.IS",
+        "MGROS.IS", "EKGYO.IS", "KOZAA.IS", "DOHOL.IS", "SOKM.IS"
     ]
     return symbols
 

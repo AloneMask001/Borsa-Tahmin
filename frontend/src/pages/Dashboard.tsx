@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import { motion } from 'framer-motion';
-import { TrendingUp, TrendingDown, Clock, Activity, Target, Plus, Search, Trash2 } from 'lucide-react';
+import { Clock, Activity, Plus, Search, Trash2, TrendingUp, Pause, TrendingDown, ArrowRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 const API_BASE = 'http://localhost:8000/api';
@@ -33,11 +33,26 @@ export default function Dashboard() {
     const [addingStock, setAddingStock] = useState(false);
 
     useEffect(() => {
-        // 1. Fetch BIST100 symbols
+        const savedSymbols = localStorage.getItem('bist_portfolio');
+        if (savedSymbols) {
+            try {
+                const parsedSyms = JSON.parse(savedSymbols);
+                if (Array.isArray(parsedSyms) && parsedSyms.length > 0) {
+                    setSymbols(parsedSyms);
+                    fetchStockData(parsedSyms);
+                    return;
+                }
+            } catch (e) {
+                console.error("Error parsing saved symbols:", e);
+            }
+        }
+
+        // 1. Fetch BIST100 symbols if nothing is saved
         axios.get(`${API_BASE}/symbols`)
             .then(res => {
-                const syms = res.data.symbols.slice(0, 10); // Display top 10 for MVP speed
+                const syms = res.data.symbols; // Load all 30 stocks
                 setSymbols(syms);
+                localStorage.setItem('bist_portfolio', JSON.stringify(syms));
                 fetchStockData(syms);
             })
             .catch(err => {
@@ -48,20 +63,14 @@ export default function Dashboard() {
 
     const fetchStockData = async (syms: string[]) => {
         const promises = syms.map(sym =>
-            axios.get(`${API_BASE}/analyze/${sym}`).then(r => r.data).catch(e => null)
+            axios.get(`${API_BASE}/analyze/${sym}`).then(r => r.data).catch(() => null)
         );
 
         const results = await Promise.all(promises);
         const validStocks = results.filter(r => r !== null) as StockData[];
 
-        // Sort logic: Buy first, then highest probability
-        validStocks.sort((a, b) => {
-            const rank = { 'Buy': 3, 'Hold': 2, 'Sell': 1 };
-            if (rank[a.recommendation] !== rank[b.recommendation]) {
-                return rank[b.recommendation] - rank[a.recommendation];
-            }
-            return b.probability_up - a.probability_up;
-        });
+        // Sort logic: highest probability first within each group
+        validStocks.sort((a, b) => b.probability_up - a.probability_up);
 
         setStocks(validStocks);
         setLoading(false);
@@ -86,6 +95,9 @@ export default function Dashboard() {
         try {
             const res = await axios.get(`${API_BASE}/analyze/${formattedSymbol}`);
             if (res.data) {
+                const newSymbolsList = [formattedSymbol, ...symbols];
+                setSymbols(newSymbolsList);
+                localStorage.setItem('bist_portfolio', JSON.stringify(newSymbolsList));
                 setStocks(prev => [res.data, ...prev]);
             }
         } catch (err) {
@@ -98,16 +110,18 @@ export default function Dashboard() {
     };
 
     const handleRemoveStock = (symbolToRemove: string) => {
-        setStocks(prev => prev.filter(s => s.symbol !== symbolToRemove));
+        const remainingStocks = stocks.filter(s => s.symbol !== symbolToRemove);
+        setStocks(remainingStocks);
+        
+        const remainingSymbols = symbols.filter(s => s !== symbolToRemove);
+        setSymbols(remainingSymbols);
+        localStorage.setItem('bist_portfolio', JSON.stringify(remainingSymbols));
     };
 
-    const getRecommendationColor = (rec: string) => {
-        switch (rec) {
-            case 'Buy': return 'var(--success)';
-            case 'Sell': return 'var(--danger)';
-            default: return 'var(--warning)';
-        }
-    };
+    // Group stocks by recommendation
+    const buyStocks = stocks.filter(s => s.recommendation === 'Buy');
+    const holdStocks = stocks.filter(s => s.recommendation === 'Hold');
+    const sellStocks = stocks.filter(s => s.recommendation === 'Sell');
 
     if (loading) {
         return (
@@ -118,20 +132,185 @@ export default function Dashboard() {
                 >
                     <Activity size={48} color="var(--accent-primary)" />
                 </motion.div>
-                <h2 style={{ marginTop: '1rem' }} className="text-muted">Analyzing BIST100 Markets...</h2>
+                <h2 style={{ marginTop: '1rem' }} className="text-muted">Analyzing BIST Markets...</h2>
                 <p style={{ fontSize: '0.875rem', opacity: 0.7 }}>Running Technical Models & AI Predictions</p>
             </div>
         );
     }
 
+    const StockRow = ({ stock, index }: { stock: StockData; index: number }) => {
+        const price = stock.info.regularMarketPrice || stock.technical_indicators.current_price || 0;
+        const prevClose = stock.info.previousClose || price;
+        const change = price - prevClose;
+        const changePct = prevClose ? ((change / prevClose) * 100) : 0;
+        const isPositive = change >= 0;
+
+        return (
+            <motion.div
+                initial={{ opacity: 0, x: -10 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ delay: index * 0.05 }}
+                style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '0.75rem 1rem',
+                    borderRadius: '10px',
+                    background: 'rgba(255,255,255,0.03)',
+                    border: '1px solid rgba(255,255,255,0.06)',
+                    transition: 'all 0.2s',
+                    gap: '0.75rem',
+                }}
+                whileHover={{ background: 'rgba(255,255,255,0.07)', scale: 1.01 }}
+            >
+                {/* Left: Symbol & Name */}
+                <div style={{ flex: '1 1 0', minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: '1rem', letterSpacing: '0.5px' }}>
+                        {stock.symbol.replace('.IS', '')}
+                    </div>
+                    <div className="text-muted" style={{ fontSize: '0.75rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {stock.info.shortName?.substring(0, 20)}
+                    </div>
+                </div>
+
+                {/* Center: Price & Change */}
+                <div style={{ textAlign: 'right', flex: '0 0 auto' }}>
+                    <div style={{ fontWeight: 700, fontSize: '1rem' }}>
+                        ₺{price.toFixed(2)}
+                    </div>
+                    <div style={{ fontSize: '0.75rem', color: isPositive ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>
+                        {isPositive ? '+' : ''}{changePct.toFixed(2)}%
+                    </div>
+                </div>
+
+                {/* AI Probability */}
+                <div style={{ textAlign: 'center', flex: '0 0 auto', minWidth: '55px' }}>
+                    <div style={{ fontSize: '0.65rem', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text-secondary)', marginBottom: '2px' }}>AI</div>
+                    <div style={{ fontWeight: 700, fontSize: '0.875rem', color: stock.probability_up > 0.55 ? 'var(--success)' : stock.probability_up < 0.45 ? 'var(--danger)' : 'var(--warning)' }}>
+                        {(stock.probability_up * 100).toFixed(0)}%
+                    </div>
+                </div>
+
+                {/* Actions */}
+                <div style={{ display: 'flex', gap: '0.25rem', flex: '0 0 auto' }}>
+                    <Link
+                        to={`/analysis/${stock.symbol}`}
+                        style={{
+                            background: 'rgba(255,255,255,0.08)',
+                            border: 'none',
+                            color: 'var(--accent-primary)',
+                            padding: '0.35rem',
+                            borderRadius: '6px',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            transition: 'all 0.2s',
+                        }}
+                        title="View Analysis"
+                    >
+                        <ArrowRight size={16} />
+                    </Link>
+                    <button
+                        onClick={() => handleRemoveStock(stock.symbol)}
+                        style={{
+                            background: 'rgba(255,0,0,0.08)',
+                            border: 'none',
+                            color: 'var(--danger)',
+                            padding: '0.35rem',
+                            borderRadius: '6px',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            transition: 'all 0.2s',
+                            opacity: 0.6,
+                        }}
+                        title="Remove Stock"
+                    >
+                        <Trash2 size={14} />
+                    </button>
+                </div>
+            </motion.div>
+        );
+    };
+
+    const CategoryColumn = ({
+        title,
+        icon,
+        color,
+        items,
+        emptyText,
+    }: {
+        title: string;
+        icon: React.ReactNode;
+        color: string;
+        items: StockData[];
+        emptyText: string;
+    }) => (
+        <div
+            className="glass-card"
+            style={{
+                flex: '1 1 0',
+                minWidth: '280px',
+                display: 'flex',
+                flexDirection: 'column',
+            }}
+        >
+            {/* Column Header */}
+            <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                marginBottom: '1rem',
+                paddingBottom: '0.75rem',
+                borderBottom: `2px solid ${color}`,
+            }}>
+                {icon}
+                <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>{title}</h3>
+                <span style={{
+                    marginLeft: 'auto',
+                    background: color,
+                    color: 'white',
+                    padding: '0.15rem 0.6rem',
+                    borderRadius: '12px',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                }}>
+                    {items.length}
+                </span>
+            </div>
+
+            {/* Stock Rows */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 }}>
+                {items.length > 0 ? (
+                    items.map((stock, i) => (
+                        <StockRow key={stock.symbol} stock={stock} index={i} />
+                    ))
+                ) : (
+                    <div style={{
+                        textAlign: 'center',
+                        padding: '2rem 1rem',
+                        color: 'var(--text-secondary)',
+                        fontSize: '0.875rem',
+                        fontStyle: 'italic',
+                        opacity: 0.6,
+                    }}>
+                        {emptyText}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+
     return (
         <div className="grid">
-            <header style={{ marginBottom: '1rem' }}>
+            <header style={{ marginBottom: '1.5rem' }}>
                 <h1 style={{ fontSize: '2.5rem', fontWeight: 800, background: '-webkit-linear-gradient(45deg, var(--accent-primary), var(--success))', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-                    Market Intelligence
+                    Stocks
                 </h1>
                 <p className="text-muted" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <Clock size={16} /> Data delayed by 15 mins (Yahoo Finance)
+                    <Clock size={16} /> Data delayed by 15 mins (Yahoo Finance) · {stocks.length} stocks tracked
                 </p>
 
                 {/* Add Custom Stock Form */}
@@ -158,78 +337,34 @@ export default function Dashboard() {
                 </form>
             </header>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
-                {stocks.map((stock, i) => (
-                    <motion.div
-                        key={stock.symbol}
-                        className="glass-card"
-                        initial={{ opacity: 0, y: 20 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: i * 0.1 }}
-                        style={{ position: 'relative', overflow: 'hidden' }}
-                    >
-                        {/* Recommendation Ribbon and Remove Button */}
-                        <div style={{ position: 'absolute', top: 0, right: 0, display: 'flex', alignItems: 'center' }}>
-                            <button
-                                onClick={() => handleRemoveStock(stock.symbol)}
-                                style={{
-                                    background: 'rgba(255,0,0,0.1)', border: 'none', color: 'var(--danger)',
-                                    padding: '0.25rem 0.5rem', cursor: 'pointer', height: '100%',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.2s',
-                                    borderBottomLeftRadius: '12px'
-                                }}
-                                title="Remove Stock"
-                            >
-                                <Trash2 size={16} />
-                            </button>
-                            <div style={{
-                                background: getRecommendationColor(stock.recommendation),
-                                color: 'white', padding: '0.25rem 1rem',
-                                borderBottomLeftRadius: '12px',
-                                fontWeight: 'bold', fontSize: '0.875rem'
-                            }}>
-                                {stock.recommendation.toUpperCase()}
-                            </div>
-                        </div>
-
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
-                            <div>
-                                <h3 style={{ fontSize: '1.5rem', margin: 0 }}>{stock.symbol.replace('.IS', '')}</h3>
-                                <span className="text-muted" style={{ fontSize: '0.875rem' }}>{stock.info.shortName?.substring(0, 25)}</span>
-                            </div>
-                            <div style={{ textAlign: 'right' }}>
-                                <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>
-                                    ₺{stock.info.regularMarketPrice?.toFixed(2) || stock.technical_indicators.current_price?.toFixed(2) || '0.00'}
-                                </div>
-                            </div>
-                        </div>
-
-                        <hr style={{ border: 'none', borderTop: '1px solid var(--border-color)', margin: '1rem 0' }} />
-
-                        <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                            <div>
-                                <p className="text-muted" style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '1px' }}>AI Prediction</p>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.125rem', fontWeight: 600 }}>
-                                    <Target size={18} color="var(--accent-primary)" />
-                                    {(stock.probability_up * 100).toFixed(1)}% UP
-                                </div>
-                            </div>
-
-                            <div>
-                                <p className="text-muted" style={{ fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '1px' }}>RSI (14)</p>
-                                <div style={{ fontSize: '1.125rem', fontWeight: 600, color: (stock.technical_indicators.RSI || 50) > 70 ? 'var(--danger)' : (stock.technical_indicators.RSI || 50) < 30 ? 'var(--success)' : 'white' }}>
-                                    {stock.technical_indicators.RSI?.toFixed(2) || 'N/A'}
-                                </div>
-                            </div>
-                        </div>
-
-                        <div style={{ marginTop: '1.5rem' }}>
-                            <Link to={`/analysis/${stock.symbol}`} className="btn btn-primary" style={{ width: '100%', textDecoration: 'none' }}>
-                                View Full Analysis
-                            </Link>
-                        </div>
-                    </motion.div>
-                ))}
+            {/* Three-column Buy / Hold / Sell layout */}
+            <div style={{
+                display: 'flex',
+                gap: '1.5rem',
+                flexWrap: 'wrap',
+                alignItems: 'flex-start',
+            }}>
+                <CategoryColumn
+                    title="Buy"
+                    icon={<TrendingUp size={22} color="var(--success)" />}
+                    color="var(--success)"
+                    items={buyStocks}
+                    emptyText="No buy signals at the moment"
+                />
+                <CategoryColumn
+                    title="Hold"
+                    icon={<Pause size={22} color="var(--warning)" />}
+                    color="var(--warning)"
+                    items={holdStocks}
+                    emptyText="No hold signals at the moment"
+                />
+                <CategoryColumn
+                    title="Sell"
+                    icon={<TrendingDown size={22} color="var(--danger)" />}
+                    color="var(--danger)"
+                    items={sellStocks}
+                    emptyText="No sell signals at the moment"
+                />
             </div>
         </div>
     );
