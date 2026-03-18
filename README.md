@@ -1,7 +1,7 @@
 # 📈 Borsa-Tahmin (BorsaAI)
 
 > **🤖 Bu proje tamamen [Antigravity AI](https://github.com/google-deepmind) tarafından, kullanıcı promptları doğrultusunda sıfırdan geliştirilmiştir.**  
-> Hiçbir kod satırı manuel olarak yazılmamış olup, tüm geliştirme süreci yapay zeka destekli pair-programming ile gerçekleştirilmiştir.
+> Hiçbir kod satırı manuel olarak yazılmamış olup, tüm geliştirme süreci **vibe-coding** ortamında, kullanıcı promptları ile gerçekleştirilmiştir.
 
 ---
 
@@ -136,6 +136,6 @@ Bu proje açık kaynaklıdır. Kullanım ve katkılarınız için teşekkürler!
 ---
 
 <p align="center">
-  <b>🤖 Powered by Antigravity AI — Built entirely through AI-driven pair programming</b><br>
-  <sub>Her satır kod, kullanıcı promptları ve Antigravity AI işbirliği ile oluşturulmuştur.</sub>
+  <b>🤖 Powered by Antigravity AI — Built entirely in a vibe-coding environment</b><br>
+  <sub>Her satır kod, kullanıcı promptları ve Antigravity AI ile vibe-coding ortamında oluşturulmuştur.</sub>
 </p>
